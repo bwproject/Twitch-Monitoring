@@ -15,6 +15,8 @@ ENV_KEYS = {
     "twitch_bot_nick": "TWITCH_BOT_NICK",
     "twitch_bot_id": "TWITCH_BOT_ID",
     "twitch_oauth": "TWITCH_OAUTH",
+    "twitch_refresh_token": "TWITCH_REFRESH_TOKEN",
+    "twitch_oauth_scopes": "TWITCH_OAUTH_SCOPES",
     "discord_token": "DISCORD_BOT_TOKEN",
     "lolka_token": "LOLKA_BOT_TOKEN",
     "discord_channel_id": "DISCORD_CHANNEL_ID",
