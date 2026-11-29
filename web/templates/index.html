@@ -209,7 +209,8 @@ async function refreshPublicStreamers(){
       const avatarHtml=item.avatar_url?'<img src="'+escapeHtml(item.avatar_url)+'" alt="" loading="lazy" referrerpolicy="no-referrer">':avatar;
       return '<div class="channel-row"><a class="channel-avatar" href="'+escapeHtml(item.url)+'" target="_blank" rel="noopener noreferrer">'+avatarHtml+'</a><span class="channel-meta"><strong><a href="'+escapeHtml(item.url)+'" target="_blank" rel="noopener noreferrer">'+escapeHtml(item.display_name||item.name)+'</a> <span style="color:#8794aa;font-weight:500">@'+escapeHtml(item.name)+'</span></strong><small>'+(liveNow?escapeHtml(item.title||"Идёт трансляция")+(item.game_name?" · "+escapeHtml(item.game_name):""):"Сейчас не в эфире")+'</small></span><span class="channel-state '+(liveNow?"live":"")+'">'+(liveNow?"● В ЭФИРЕ":"ОФФЛАЙН")+'</span><button class="follow-btn" type="button" data-follow="'+escapeHtml(item.name)+'">＋ Отслеживать</button></div>';
     }).join(""):'<div class="empty-state">Пока нет подключённых стримеров.</div>';
-    const previews=items;
+    // Keep every live channel ahead of offline previews; preserve source order within each group.
+    const previews=[...items.filter(item=>item.is_live),...items.filter(item=>!item.is_live)];
     carousel.innerHTML=previews.length?previews.map(item=>{
       const liveNow=item.is_live;
       const image=item.preview_url||item.avatar_url||"";
