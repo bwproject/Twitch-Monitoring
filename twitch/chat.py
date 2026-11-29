@@ -200,7 +200,7 @@ class TwitchChatBot(
 
         super().__init__(
 
-            token=OAUTH,
+            token=(OAUTH if str(OAUTH).startswith("oauth:") else f"oauth:{OAUTH}"),
 
             client_id=CLIENT_ID,
 
@@ -415,6 +415,16 @@ class TwitchChatBot(
 # ============================================================
 
 async def start_chat_bot():
+
+    # Pick up OAuth credentials stored by the admin callback before starting the client.
+    from runtime_config import apply_integration_settings
+    apply_integration_settings()
+    global BOT_NICK, OAUTH, CLIENT_ID, CLIENT_SECRET, BOT_ID
+    BOT_NICK = os.getenv("TWITCH_BOT_NICK")
+    OAUTH = os.getenv("TWITCH_OAUTH")
+    CLIENT_ID = os.getenv("TWITCH_CLIENT_ID")
+    CLIENT_SECRET = os.getenv("TWITCH_CLIENT_SECRET")
+    BOT_ID = os.getenv("TWITCH_BOT_ID")
 
     update_runtime_status("twitch_chat", state="connecting", channels=[], error=None)
 
