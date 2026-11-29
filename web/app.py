@@ -367,6 +367,53 @@ async def admin_update_streamer(name:str,request:Request):
     except (ValueError,TypeError) as exc:
         return JSONResponse({"ok":False,"error":str(exc)},status_code=400)
 
+
+# Twitch bot-account OAuth (Authorization Code Grant).
+from twitch.oauth import begin_oauth, complete_oauth, oauth_connection_status, disconnect_oauth
+
+@router.get("/admin/api/twitch/oauth/status")
+async def admin_twitch_oauth_status(request: Request):
+    user = require_user(request)
+    if not user: return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    if user.get("role") != "admin": return JSONResponse({"error": "Только администратор"}, status_code=403)
+    return oauth_connection_status()
+
+@router.post("/admin/api/twitch/oauth/start")
+async def admin_twitch_oauth_start(request: Request):
+    user = require_user(request)
+    if not user: return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    if user.get("role") != "admin": return JSONResponse({"error": "Только администратор"}, status_code=403)
+    try:
+        return {"authorization_url": begin_oauth(user["username"])}
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+@router.get("/admin/api/twitch/oauth/callback")
+async def admin_twitch_oauth_callback(request: Request):
+    user = require_user(request)
+    if not user or user.get("role") != "admin":
+        return JSONResponse({"error": "OAuth callback должен быть открыт в той же авторизованной сессии администратора."}, status_code=403)
+    error = request.query_params.get("error")
+    if error:
+        return JSONResponse({"error": "Twitch не выдал разрешение: " + error}, status_code=400)
+    try:
+        result = complete_oauth(
+            code=request.query_params.get("code", ""),
+            state=request.query_params.get("state", ""),
+            username=user["username"],
+        )
+        return JSONResponse({"ok": True, "message": f"Аккаунт @{result['login']} подключён. Перезапустите сервер Pelican, чтобы чат-бот применил токен."})
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+@router.post("/admin/api/twitch/oauth/disconnect")
+async def admin_twitch_oauth_disconnect(request: Request):
+    user = require_user(request)
+    if not user: return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    if user.get("role") != "admin": return JSONResponse({"error": "Только администратор"}, status_code=403)
+    disconnect_oauth()
+    return {"ok": True}
+
 @router.get("/admin/api/settings/integrations")
 async def admin_get_integration_settings(request: Request):
     user = require_user(request)
