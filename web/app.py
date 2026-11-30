@@ -716,6 +716,30 @@ async def admin_get_all_chat_commands(request: Request):
     return {"groups": groups}
 
 
+@router.put("/admin/api/chat-commands/users/{username}")
+async def admin_put_user_chat_commands(username: str, request: Request):
+    actor = require_user(request)
+    if not actor:
+        return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    if actor.get("role") != "admin":
+        return JSONResponse({"error": "Только администратор"}, status_code=403)
+    accounts = load_users()
+    target = next((item for item in accounts
+                   if str(item.get("username", "")).lower() == username.lower()
+                   and item.get("role") != "admin"), None)
+    if target is None:
+        return JSONResponse({"error": "Пользователь не найден"}, status_code=404)
+    try:
+        payload = await request.json()
+        commands = _valid_command_map(payload.get("commands") if isinstance(payload, dict) else None)
+        all_users = _read_command_file(USER_CHAT_COMMANDS_FILE)
+        all_users[target["username"]] = commands
+        save_json(USER_CHAT_COMMANDS_FILE, all_users)
+        return {"ok": True, "username": target["username"], "count": len(commands)}
+    except (ValueError, TypeError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
 @router.get("/admin/api/chat-commands")
 async def admin_get_chat_commands(request: Request):
     user = require_user(request)
