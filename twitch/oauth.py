@@ -12,7 +12,7 @@ from runtime_config import read_integration_settings, save_integration_settings
 
 _PENDING: dict[str, dict] = {}
 REDIRECT_URI = "https://twitch.projectbw.ru/admin/api/twitch/oauth/callback"
-SCOPES = ["chat:read"]
+SCOPES = ["user:read:chat", "user:write:chat"]
 
 
 def _credentials() -> tuple[str, str]:
@@ -67,8 +67,8 @@ def complete_oauth(code: str, state: str, username: str) -> dict:
     access_token = str(token_data.get("access_token", ""))
     refresh_token = str(token_data.get("refresh_token", ""))
     scopes = token_data.get("scope", [])
-    if not access_token or not refresh_token or "chat:read" not in scopes:
-        raise ValueError("Twitch не выдал access/refresh token с разрешением chat:read.")
+    if not access_token or not refresh_token or not set(SCOPES).issubset(set(scopes)):
+        raise ValueError("Twitch не выдал access/refresh token с разрешениями user:read:chat и user:write:chat.")
     user_response = requests.get(
         "https://api.twitch.tv/helix/users",
         headers={"Client-ID": client_id, "Authorization": f"Bearer {access_token}"},
@@ -112,3 +112,36 @@ def disconnect_oauth() -> None:
     except OSError:
         pass
     temp.replace(SETTINGS_FILE)
+
+
+def refresh_bot_token() -> dict:
+    """Refresh the bot account's user token and persist Twitch's rotated refresh token."""
+    settings = read_integration_settings()
+    client_id, client_secret = _credentials()
+    refresh_token = str(settings.get("twitch_refresh_token") or "").strip()
+    if not refresh_token:
+        raise ValueError("Нет Twitch refresh token. Переподключи аккаунт бота в админке.")
+    response = requests.post(
+        "https://id.twitch.tv/oauth2/token",
+        data={
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+        },
+        timeout=20,
+    )
+    if not response.ok:
+        raise ValueError("Не удалось обновить Twitch OAuth token: HTTP " + str(response.status_code))
+    data = response.json()
+    access_token = str(data.get("access_token") or "")
+    rotated_refresh = str(data.get("refresh_token") or refresh_token)
+    scopes = data.get("scope", [])
+    if not access_token or not set(SCOPES).issubset(set(scopes)):
+        raise ValueError("Обновлённый Twitch token не содержит обязательных chat scopes. Переподключи аккаунт бота.")
+    save_integration_settings({
+        "twitch_oauth": access_token,
+        "twitch_refresh_token": rotated_refresh,
+        "twitch_oauth_scopes": " ".join(scopes),
+    })
+    return {"access_token": access_token, "refresh_token": rotated_refresh, "scopes": scopes}
