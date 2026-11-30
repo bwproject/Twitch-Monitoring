@@ -178,54 +178,6 @@ async function loadApplications(){
 }
 
 
-let chatCommandScope='user';
-function renderChatCommands(items){
-  const root=$('chatCommandsList');root.innerHTML='';
-  if(!items.length){const empty=document.createElement('p');empty.className='muted';empty.textContent='Команд пока нет.';root.append(empty);return;}
-  items.forEach(item=>{
-    const row=document.createElement('div');row.className='channel';
-    const grid=document.createElement('div');grid.className='grid';
-    const nameLabel=document.createElement('label');nameLabel.textContent='Команда (например, !discord)';
-    const name=document.createElement('input');name.value=item.name||'';name.maxLength=25;name.placeholder='!команда';name.dataset.commandName='1';nameLabel.append(name);
-    const textLabel=document.createElement('label');textLabel.textContent='Ответ бота';
-    const answer=document.createElement('textarea');answer.value=item.text||'';answer.maxLength=500;answer.placeholder='Текст ответа';answer.dataset.commandText='1';textLabel.append(answer);
-    grid.append(nameLabel,textLabel);
-    const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='Удалить';remove.style.width='auto';
-    remove.onclick=()=>{row.remove();if(!root.children.length)renderChatCommands([]);};
-    row.append(grid,remove);root.append(row);
-  });
-}
-async function loadChatCommands(){
-  try{
-    const result=await api('/chat-commands');
-    chatCommandScope=result.scope;
-    $('chatCommandsDescription').textContent=result.scope==='global'
-      ?'Глобальные команды администратора. Они доступны всем зрителям во всех подключённых чатах. При совпадении имени глобальная команда имеет приоритет.'
-      :'Ваши команды доступны всем зрителям только в чатах назначенных вам каналов. В других чатах они не работают. Другие пользователи не могут изменять ваши команды.';
-    renderChatCommands(result.commands||[]);
-    $('chatCommandsStatus').textContent='Загружено команд: '+(result.commands||[]).length;
-  }catch(e){$('chatCommandsStatus').textContent=e.message;}
-}
-function addChatCommand(){
-  const root=$('chatCommandsList');
-  if(root.children.length===1&&root.firstElementChild.tagName==='P'&&root.firstElementChild.textContent==='Команд пока нет.')root.innerHTML='';
-  const items=[...root.querySelectorAll('.channel')].map(row=>({name:row.querySelector('[data-command-name]').value,text:row.querySelector('[data-command-text]').value}));
-  items.push({name:'!',text:''});renderChatCommands(items);
-  const fields=root.querySelectorAll('[data-command-name]');fields[fields.length-1]?.focus();
-}
-async function saveChatCommands(){
-  const commands=[...$('chatCommandsList').querySelectorAll('.channel')].map(row=>({
-    name:row.querySelector('[data-command-name]').value.trim(),
-    text:row.querySelector('[data-command-text]').value.trim()
-  }));
-  try{
-    const result=await api('/chat-commands',{method:'PUT',body:JSON.stringify({commands})});
-    $('chatCommandsStatus').textContent='Сохранено команд: '+result.count+'. Изменения применяются автоматически.';
-    msg('Команды чат-бота сохранены.');
-    await loadChatCommands();
-  }catch(e){$('chatCommandsStatus').textContent=e.message;msg(e.message,true);}
-}
-
 async function loadUsers(){const list=await api('/users');$('users').innerHTML='';list.forEach(u=>{const d=document.createElement('div');d.className='userrow';d.textContent=u.username+' — '+u.role+' — '+(u.enabled?'активен':'отключён')+' — '+(u.streamers||[]).join(', ');$('users').append(d)})}
 async function saveUser(){try{const body={username:$('uName').value,password:$('uPass').value,role:$('uRole').value,streamers:$('uStreamers').value.split(',').map(x=>x.trim()).filter(Boolean),enabled:$('uEnabled').checked};await api('/users',{method:'POST',body:JSON.stringify(body)});$('uPass').value='';await loadUsers();msg('Пользователь сохранён.')}catch(e){msg(e.message,true)}}
 ['start','title_change','game_change','end'].forEach(k=>$(k).addEventListener('input',updateTelegramPreview));$('previewMessageType').addEventListener('change',updateTelegramPreview);$('refreshLivePreview').addEventListener('click',refreshLivePreview);setInterval(()=>{if(!$('app').classList.contains('hidden')&&current)refreshLivePreview()},30000);
