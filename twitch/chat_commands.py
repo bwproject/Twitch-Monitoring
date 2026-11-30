@@ -34,13 +34,13 @@ def load_commands(streamer):
     local_file = TWITCH_CHAT_COMMANDS_DIR / f"{streamer}_commands.json"
     user_file = _user_commands_file()
     users = load_users()
-    owners = [
+    # Personal commands are server-wide: every viewer can invoke them in every joined chat.
+    owners = sorted(
         str(user.get("username", "")).strip()
         for user in users
-        if user.get("enabled", True)
-        and user.get("role") != "admin"
-        and streamer in {str(name).strip().lower() for name in user.get("streamers", [])}
-    ]
+        if user.get("enabled", True) and user.get("role") != "admin"
+        and str(user.get("username", "")).strip()
+    )
     signature = tuple((str(path), _mtime(path)) for path in (global_file, local_file, user_file)) + (tuple(owners),)
     cached = _cache.get(streamer)
     if cached and cached[0] == signature:
