@@ -638,3 +638,75 @@ async def update_streamer(name: str, request: Request):
         return {"ok": True, "file": f"{name}.json"}
     except (ValueError, TypeError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+# ============================================================
+# TWITCH CHAT COMMAND MANAGEMENT
+# ============================================================
+from paths import TWITCH_CHAT_COMMANDS_DIR, ADMIN_DATA_DIR
+
+USER_CHAT_COMMANDS_FILE = ADMIN_DATA_DIR / "user_chat_commands.json"
+GLOBAL_CHAT_COMMANDS_FILE = TWITCH_CHAT_COMMANDS_DIR / "global_commands.json"
+
+def _read_command_file(path):
+    value = load_json(path)
+    return value if isinstance(value, dict) else {}
+
+def _valid_command_map(value):
+    if not isinstance(value, list):
+        raise ValueError("Ожидается список команд")
+    if len(value) > 100:
+        raise ValueError("Можно создать не более 100 команд")
+    result = {}
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("Некорректная команда")
+        name = str(item.get("name", "")).strip().lower()
+        text = str(item.get("text", "")).strip()
+        if not re.fullmatch(r"![a-z0-9_]{1,24}", name):
+            raise ValueError("Имя команды должно начинаться с ! и содержать латиницу, цифры или _ (до 25 символов)")
+        if not text:
+            raise ValueError(f"У команды {name} пустой ответ")
+        if len(text) > 500:
+            raise ValueError(f"Ответ команды {name} превышает 500 символов")
+        if name in result:
+            raise ValueError(f"Команда {name} указана несколько раз")
+        result[name] = {"text": text}
+    return result
+
+@router.get("/admin/api/chat-commands")
+async def admin_get_chat_commands(request: Request):
+    user = require_user(request)
+    if not user:
+        return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    if user.get("role") == "admin":
+        commands = _read_command_file(GLOBAL_CHAT_COMMANDS_FILE)
+        scope = "global"
+    else:
+        all_users = _read_command_file(USER_CHAT_COMMANDS_FILE)
+        commands = all_users.get(user["username"], {})
+        if not isinstance(commands, dict):
+            commands = {}
+        scope = "user"
+    return {"scope": scope, "commands": [{"name": key, "text": value if isinstance(value, str) else value.get("text", "")}
+            for key, value in sorted(commands.items()) if isinstance(value, (str, dict))]}
+
+@router.put("/admin/api/chat-commands")
+async def admin_put_chat_commands(request: Request):
+    user = require_user(request)
+    if not user:
+        return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    try:
+        payload = await request.json()
+        commands = _valid_command_map(payload.get("commands") if isinstance(payload, dict) else None)
+        if user.get("role") == "admin":
+            save_json(GLOBAL_CHAT_COMMANDS_FILE, commands)
+            scope = "global"
+        else:
+            all_users = _read_command_file(USER_CHAT_COMMANDS_FILE)
+            all_users[user["username"]] = commands
+            save_json(USER_CHAT_COMMANDS_FILE, all_users)
+            scope = "user"
+        return {"ok": True, "scope": scope, "count": len(commands)}
+    except (ValueError, TypeError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
