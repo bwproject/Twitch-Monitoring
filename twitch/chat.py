@@ -72,6 +72,7 @@ class TwitchEventSubBot:
         self.follow_latest: dict[str, str] = {}
         self.follow_poll_at: dict[str, float] = {}
         self.automation_error_at: dict[str, float] = {}
+        self.automation_tick_at = 0.0
 
     def headers(self) -> dict[str, str]:
         return {
@@ -449,7 +450,8 @@ class TwitchEventSubBot:
                                 ):
                                     raise RuntimeError(f"EventSub WebSocket закрыт: {incoming.data}")
 
-                            if int(now) % 5 == 0:
+                            if now - self.automation_tick_at >= 5:
+                                self.automation_tick_at = now
                                 await self.process_automations()
 
                             if now - last_message > keepalive + 10:
