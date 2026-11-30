@@ -67,7 +67,7 @@ def complete_oauth(code: str, state: str, username: str) -> dict:
     access_token = str(token_data.get("access_token", ""))
     refresh_token = str(token_data.get("refresh_token", ""))
     scopes = token_data.get("scope", [])
-    if not access_token or not refresh_token or not set(SCOPES).issubset(set(scopes)):
+    if not access_token or not refresh_token or not {"user:read:chat", "user:write:chat"}.issubset(set(scopes)):
         raise ValueError("Twitch не выдал все необходимые разрешения для чата и отслеживания фолловеров.")
     user_response = requests.get(
         "https://api.twitch.tv/helix/users",
