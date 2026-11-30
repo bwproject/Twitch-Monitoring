@@ -137,7 +137,7 @@ def refresh_bot_token() -> dict:
     access_token = str(data.get("access_token") or "")
     rotated_refresh = str(data.get("refresh_token") or refresh_token)
     scopes = data.get("scope", [])
-    if not access_token or not set(SCOPES).issubset(set(scopes)):
+    if not access_token or not {"user:read:chat", "user:write:chat"}.issubset(set(scopes)):
         raise ValueError("Обновлённый Twitch token не содержит обязательных chat scopes. Переподключи аккаунт бота.")
     save_integration_settings({
         "twitch_oauth": access_token,
