@@ -179,7 +179,7 @@ async function loadChatCommands(){
     chatCommandScope=result.scope;
     $('chatCommandsDescription').textContent=result.scope==='global'
       ?'Глобальные команды администратора. Они доступны всем зрителям во всех подключённых чатах. При совпадении имени глобальная команда имеет приоритет.'
-      :'Ваши команды доступны всем зрителям во всех чатах каналов, назначенных вашей учётной записи. Другие пользователи не могут изменять ваши команды.';
+      :'Ваши команды доступны всем зрителям во всех подключённых чатах. Другие пользователи не могут изменять ваши команды.';
     renderChatCommands(result.commands||[]);
     $('chatCommandsStatus').textContent='Загружено команд: '+(result.commands||[]).length;
   }catch(e){$('chatCommandsStatus').textContent=e.message;}
