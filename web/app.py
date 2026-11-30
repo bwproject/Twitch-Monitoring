@@ -143,7 +143,7 @@ async def public_status():
         "telegram": {"state": status["telegram"]["state"], "label": status["telegram"].get("label")},
         "discord": {"state": status["discord"]["state"], "username": status["discord"].get("username"), "id": status["discord"].get("id")},
         "lolka": {"state": status["lolka"]["state"], "username": status["lolka"].get("username")},
-        "twitch_chat": {"state": status["twitch_chat"]["state"], "username": status["twitch_chat"].get("username"), "channels": status["twitch_chat"].get("channels", []), "error": status["twitch_chat"].get("error")},
+        "twitch_chat": {"state": status["twitch_chat"]["state"], "username": status["twitch_chat"].get("username"), "channels": status["twitch_chat"].get("channels", []), "configured_channels": status["twitch_chat"].get("configured_channels", []), "error": status["twitch_chat"].get("error")},
         "twitch_monitor": {"state": status["twitch_monitor"]["state"], "last_check": status["twitch_monitor"].get("last_check")},
     }
 
