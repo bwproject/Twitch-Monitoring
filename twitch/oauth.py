@@ -12,7 +12,7 @@ from runtime_config import read_integration_settings, save_integration_settings
 
 _PENDING: dict[str, dict] = {}
 REDIRECT_URI = "https://twitch.projectbw.ru/admin/api/twitch/oauth/callback"
-SCOPES = ["user:read:chat", "user:write:chat"]
+SCOPES = ["user:read:chat", "user:write:chat", "moderator:read:followers"]
 
 
 def _credentials() -> tuple[str, str]:
@@ -68,7 +68,7 @@ def complete_oauth(code: str, state: str, username: str) -> dict:
     refresh_token = str(token_data.get("refresh_token", ""))
     scopes = token_data.get("scope", [])
     if not access_token or not refresh_token or not set(SCOPES).issubset(set(scopes)):
-        raise ValueError("Twitch не выдал access/refresh token с разрешениями user:read:chat и user:write:chat.")
+        raise ValueError("Twitch не выдал все необходимые разрешения для чата и отслеживания фолловеров.")
     user_response = requests.get(
         "https://api.twitch.tv/helix/users",
         headers={"Client-ID": client_id, "Authorization": f"Bearer {access_token}"},
