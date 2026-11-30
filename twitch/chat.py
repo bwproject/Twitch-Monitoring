@@ -156,6 +156,7 @@ class TwitchEventSubBot:
     async def subscribe(self, session_id: str, names: list[str]) -> set[str]:
         channel_ids = await self.resolve_channels(names)
         subscribed: set[str] = set()
+        failures: list[str] = []
         for login, broadcaster_id in channel_ids.items():
             body = {
                 "type": "channel.chat.message",
@@ -169,17 +170,23 @@ class TwitchEventSubBot:
                     "session_id": session_id,
                 },
             }
-            await self.api_request("POST", "eventsub/subscriptions", body=body)
-            subscribed.add(login)
-            logger.info("EventSub подписка активна: #%s", login)
+            try:
+                await self.api_request("POST", "eventsub/subscriptions", body=body)
+                subscribed.add(login)
+                logger.info("EventSub подписка активна: #%s", login)
+            except Exception as exc:
+                failures.append(f"#{login}: {exc}")
+                logger.error("Не удалось подписаться на #%s: %s", login, exc)
         self.subscribed_channels = subscribed
+        if not subscribed:
+            raise RuntimeError("Не удалось подписаться ни на один Twitch-чат. " + " | ".join(failures))
         update_runtime_status(
             "twitch_chat",
             state="connected",
             username=self.bot_login,
             channels=sorted(subscribed),
             subscribed_channels=sorted(subscribed),
-            error=None,
+            error="Частичные ошибки подписки: " + " | ".join(failures) if failures else None,
         )
         return subscribed
 
@@ -243,7 +250,7 @@ class TwitchEventSubBot:
     async def run(self) -> None:
         if not all([self.client_id, self.client_secret, self.access_token, self.bot_login, self.bot_id]):
             raise RuntimeError("Не заполнены Twitch Client ID/Secret или OAuth-данные аккаунта чат-бота")
-        timeout = aiohttp.ClientTimeout(total=25, connect=15)
+        timeout = aiohttp.ClientTimeout(total=None, connect=15, sock_connect=15, sock_read=None)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             self.session = session
             await self.validate_token()
@@ -258,7 +265,7 @@ class TwitchEventSubBot:
                     continue
                 try:
                     logger.info("Подключение EventSub WebSocket: %s", reconnect_url)
-                    async with session.ws_connect(reconnect_url, heartbeat=30, autoping=True, autoclose=True, max_msg_size=2**20) as ws:
+                    async with session.ws_connect(reconnect_url, autoping=True, autoclose=True, max_msg_size=2**20) as ws:
                         reconnecting = reconnect_url != EVENTSUB_WS
                         reconnect_url = EVENTSUB_WS
                         welcome = await asyncio.wait_for(ws.receive(), timeout=15)
