@@ -16,6 +16,7 @@ from dotenv import load_dotenv
 
 from runtime_status import update as update_runtime_status
 from .chat_commands import get_all_commands
+from .chat_automations import get_automations
 from paths import LOG_DIR, TWITCH_STREAMERS_FILE
 from runtime_config import apply_integration_settings
 
@@ -66,6 +67,11 @@ class TwitchEventSubBot:
         self.subscribed_channels: set[str] = set()
         self.seen_ids: set[str] = set()
         self.seen_order: deque[str] = deque(maxlen=2000)
+        self.channel_ids: dict[str, str] = {}
+        self.timer_last_sent: dict[str, float] = {}
+        self.follow_latest: dict[str, str] = {}
+        self.follow_poll_at: dict[str, float] = {}
+        self.automation_error_at: dict[str, float] = {}
 
     def headers(self) -> dict[str, str]:
         return {
@@ -156,6 +162,7 @@ class TwitchEventSubBot:
 
     async def subscribe(self, session_id: str, names: list[str]) -> set[str]:
         channel_ids = await self.resolve_channels(names)
+        self.channel_ids = channel_ids
         subscribed: set[str] = set()
         failures: list[str] = [f"#{name}: канал не найден через Twitch API" for name in sorted(set(names) - set(channel_ids))]
         for login, broadcaster_id in channel_ids.items():
@@ -207,6 +214,62 @@ class TwitchEventSubBot:
             logger.warning("Twitch не отправил сообщение в %s: %s", channel_id, reason.get("message") or reason.get("code"))
         else:
             logger.info("Ответ отправлен в Twitch #%s", channel_id)
+
+    async def process_automations(self) -> None:
+        """Run per-channel timer messages and poll the newest follower when configured."""
+        now = time.monotonic()
+        for channel in sorted(self.subscribed_channels):
+            channel_id = self.channel_ids.get(channel)
+            if not channel_id:
+                continue
+            items = get_automations(channel)
+            for item in items:
+                kind = str(item.get("type", ""))
+                identifier = str(item.get("id", ""))
+                message = str(item.get("message", "")).strip()
+                if not identifier or not message:
+                    continue
+                key = f"{channel}:{item.get('scope')}:{item.get('owner')}:{identifier}"
+                if kind == "timer":
+                    try:
+                        interval = max(5, min(1440, int(item.get("interval_minutes", 60)))) * 60
+                    except (TypeError, ValueError):
+                        continue
+                    last = self.timer_last_sent.setdefault(key, now)
+                    if now - last >= interval:
+                        try:
+                            await self.send_chat_message(channel_id, message)
+                            self.timer_last_sent[key] = now
+                        except Exception:
+                            logger.exception("Не удалось отправить таймерное сообщение в #%s", channel)
+                elif kind == "follow" and now - self.follow_poll_at.get(channel, 0) >= 60:
+                    self.follow_poll_at[channel] = now
+                    try:
+                        payload = await self.api_request(
+                            "GET", "channels/followers",
+                            params={"broadcaster_id": channel_id, "moderator_id": self.bot_id, "first": 1},
+                        )
+                        followers = payload.get("data", [])
+                        if not followers:
+                            continue
+                        latest = followers[0]
+                        follower_id = str(latest.get("user_id", ""))
+                        if not follower_id:
+                            continue
+                        previous = self.follow_latest.get(channel)
+                        self.follow_latest[channel] = follower_id
+                        if previous and previous != follower_id:
+                            user_name = str(latest.get("user_name") or "Новый зритель")
+                            rendered = message.replace("{user}", user_name).replace("{channel}", channel)
+                            await self.send_chat_message(channel_id, rendered)
+                    except Exception as exc:
+                        last_error = self.automation_error_at.get(channel, 0)
+                        if now - last_error >= 300:
+                            logger.warning(
+                                "Не удалось проверить новых фолловеров #%s. Проверь moderator:read:followers "
+                                "и права модератора аккаунта бота: %s", channel, exc
+                            )
+                            self.automation_error_at[channel] = now
 
     async def handle_notification(self, envelope: dict) -> None:
         metadata = envelope.get("metadata", {})
@@ -385,6 +448,9 @@ class TwitchEventSubBot:
                                     aiohttp.WSMsgType.ERROR,
                                 ):
                                     raise RuntimeError(f"EventSub WebSocket закрыт: {incoming.data}")
+
+                            if int(now) % 5 == 0:
+                                await self.process_automations()
 
                             if now - last_message > keepalive + 10:
                                 raise RuntimeError("Истёк таймаут EventSub keepalive")
