@@ -21,7 +21,7 @@
 
 - 📡 **Мониторинг Twitch** — отслеживание начала и завершения трансляций, смены названия и категории.
 - 🔔 **Уведомления сразу на нескольких платформах** — Telegram, Discord и Lolka. Поддержка других социальных сетей находится в разработке.
-- 💬 **Twitch Chat Bot** — отдельный чат-бот с командами и настраиваемым префиксом.
+- 💬 **Twitch Chat Bot** — отдельный чат-бот на EventSub WebSocket и Helix Send Chat Message API, с глобальными и пользовательскими командами.
 - 🌐 **Публичная главная страница** — список подключённых стримеров с текущим статусом каналов.
 - 🔴 **Карусель прямых эфиров** — превью активных трансляций, название, категория и количество зрителей. Список и превью автоматически обновляются.
 - 🛠️ **Веб-админка** — управление стримерами, настройками уведомлений, пользователями и интеграциями.
@@ -81,6 +81,7 @@ Telegram Mini App проверяет подпись `initData` и владель
 
 - Python **3.12 или новее** (в том числе Python 3.14).
 - Twitch Client ID и Client Secret для Twitch Helix API.
+- Для Twitch Chat Bot — отдельный Twitch-аккаунт бота. Его нужно назначить модератором в каждом канале, где он должен читать чат и отвечать.
 - Токены Telegram, Discord и Lolka — только для тех интеграций, которые планируется использовать.
 
 ### Установка зависимостей
@@ -107,10 +108,8 @@ TWITCH_CLIENT_SECRET=
 # Telegram — если нужен Telegram-бот и Telegram Mini App
 TELEGRAM_TOKEN=
 
-# Twitch Chat Bot — отдельный компонент
-TWITCH_BOT_NICK=
-TWITCH_BOT_ID=
-TWITCH_OAUTH=
+# Twitch Chat Bot — OAuth подключается в /admin → Интеграции.
+# После OAuth токены и данные аккаунта хранятся в data/admin/integrations.json.
 TWITCH_CHAT_PREFIX=!
 
 # Discord и Lolka — необязательные интеграции
@@ -211,9 +210,6 @@ Twitch-Monitoring/
 | `TELEGRAM_TOKEN` | Токен Telegram-бота |
 | `TWITCH_CLIENT_ID` | Twitch Application Client ID |
 | `TWITCH_CLIENT_SECRET` | Twitch Application Client Secret |
-| `TWITCH_BOT_NICK` | Имя Twitch Chat Bot |
-| `TWITCH_BOT_ID` | ID Twitch Chat Bot |
-| `TWITCH_OAUTH` | OAuth-токен Twitch Chat Bot |
 | `TWITCH_CHAT_PREFIX` | Префикс команд, по умолчанию `!` |
 | `DISCORD_BOT_TOKEN` | Токен Discord-бота |
 | `LOLKA_BOT_TOKEN` | Токен Lolka-бота |
@@ -235,7 +231,7 @@ Twitch-Monitoring/
 - отсутствие `LOLKA_BOT_TOKEN` не мешает остальным компонентам;
 - Twitch Chat Bot пропускает запуск, если не заданы необходимые учётные данные.
 
-Для мониторинга Twitch необходимы `TWITCH_CLIENT_ID` и `TWITCH_CLIENT_SECRET`.
+Для мониторинга Twitch необходимы `TWITCH_CLIENT_ID` и `TWITCH_CLIENT_SECRET`. Для чат-бота откройте `/admin` → «Интеграции», укажите Client ID и Client Secret и подключите отдельный Twitch-аккаунт бота через OAuth. Запрашиваются разрешения `user:read:chat` и `user:write:chat`. Аккаунт бота должен быть модератором в каждом подключённом чате. Сообщения читаются через EventSub WebSocket, ответы отправляются через Helix API.
 
 ## 🔔 Личные подписки на стримеров
 
