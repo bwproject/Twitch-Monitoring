@@ -69,7 +69,7 @@ class TwitchEventSubBot:
         self.seen_order: deque[str] = deque(maxlen=2000)
         self.channel_ids: dict[str, str] = {}
         self.timer_last_sent: dict[str, float] = {}
-        self.follow_latest: dict[str, str] = {}
+        self.follow_seen: dict[str, set[str]] = {}
         self.follow_poll_at: dict[str, float] = {}
         self.automation_error_at: dict[str, float] = {}
         self.automation_tick_at = 0.0
@@ -248,19 +248,28 @@ class TwitchEventSubBot:
                     try:
                         payload = await self.api_request(
                             "GET", "channels/followers",
-                            params={"broadcaster_id": channel_id, "moderator_id": self.bot_id, "first": 1},
+                            params={"broadcaster_id": channel_id, "moderator_id": self.bot_id, "first": 100},
                         )
                         followers = payload.get("data", [])
-                        if not followers:
+                        current_ids = {
+                            str(follower.get("user_id", ""))
+                            for follower in followers if follower.get("user_id")
+                        }
+                        seen = self.follow_seen.get(channel)
+                        if seen is None:
+                            # Establish a baseline on first run; do not greet old followers.
+                            self.follow_seen[channel] = current_ids
                             continue
-                        latest = followers[0]
-                        follower_id = str(latest.get("user_id", ""))
-                        if not follower_id:
-                            continue
-                        previous = self.follow_latest.get(channel)
-                        self.follow_latest[channel] = follower_id
-                        if previous and previous != follower_id:
-                            user_name = str(latest.get("user_name") or "Новый зритель")
+                        new_followers = [
+                            follower for follower in reversed(followers)
+                            if str(follower.get("user_id", "")) and str(follower.get("user_id", "")) not in seen
+                        ]
+                        seen.update(current_ids)
+                        if len(seen) > 500:
+                            self.follow_seen[channel] = set(list(seen)[-250:])
+                            seen = self.follow_seen[channel]
+                        for follower in new_followers:
+                            user_name = str(follower.get("user_name") or "Новый зритель")
                             rendered = message.replace("{user}", user_name).replace("{channel}", channel)
                             await self.send_chat_message(channel_id, rendered)
                     except Exception as exc:
