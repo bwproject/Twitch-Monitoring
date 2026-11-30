@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import AsyncExitStack
 import json
 import logging
 import os
@@ -259,12 +260,24 @@ class TwitchEventSubBot:
                 names = load_channels()
                 if not names:
                     self.subscribed_channels.clear()
-                    update_runtime_status("twitch_chat", state="disabled", username=self.bot_login, channels=[], subscribed_channels=[], error="Нет подключённых Twitch-каналов")
+                    update_runtime_status(
+                        "twitch_chat",
+                        state="disabled",
+                        username=self.bot_login,
+                        channels=[],
+                        subscribed_channels=[],
+                        error="Нет подключённых Twitch-каналов",
+                    )
                     await asyncio.sleep(15)
                     continue
                 try:
-                    logger.info("Подключение EventSub WebSocket: %s", EVENTSUB_WS)
-                    async with session.ws_connect(EVENTSUB_WS, autoping=True, autoclose=True, max_msg_size=2**20) as ws:
+                    # AsyncExitStack keeps the old socket alive until Twitch confirms
+                    # that the replacement socket has received its session_welcome.
+                    async with AsyncExitStack() as sockets:
+                        logger.info("Подключение EventSub WebSocket: %s", EVENTSUB_WS)
+                        ws = await sockets.enter_async_context(
+                            session.ws_connect(EVENTSUB_WS, autoping=True, autoclose=True, max_msg_size=2**20)
+                        )
                         welcome = await asyncio.wait_for(ws.receive(), timeout=15)
                         if welcome.type != aiohttp.WSMsgType.TEXT:
                             raise RuntimeError(f"EventSub не прислал welcome: {welcome.type}")
@@ -280,39 +293,97 @@ class TwitchEventSubBot:
                         backoff = 2
                         last_message = time.monotonic()
                         last_channel_check = time.monotonic()
-                        while not ws.closed:
+
+                        while True:
                             try:
                                 incoming = await asyncio.wait_for(ws.receive(), timeout=5)
                             except asyncio.TimeoutError:
                                 incoming = None
+
                             now = time.monotonic()
                             if incoming is not None:
                                 if incoming.type == aiohttp.WSMsgType.TEXT:
                                     last_message = now
                                     envelope = json.loads(incoming.data)
                                     kind = envelope.get("metadata", {}).get("message_type")
+
                                     if kind == "notification":
                                         await self.handle_notification(envelope)
                                     elif kind == "session_keepalive":
                                         logger.debug("EventSub keepalive")
                                     elif kind == "session_reconnect":
-                                        reconnect_url = str(envelope.get("payload", {}).get("session", {}).get("reconnect_url") or "")
-                                        if not reconnect_url:
-                                            raise RuntimeError("EventSub reconnect не содержит reconnect_url")
-                                        logger.info("Twitch запросил перенос EventSub-сессии; переподключаемся и восстанавливаем подписки")
-                                        break
+                                        reconnect_url = str(
+                                            envelope.get("payload", {}).get("session", {}).get("reconnect_url") or ""
+                                        )
+                                        if not reconnect_url.startswith("wss://"):
+                                            raise RuntimeError("EventSub reconnect не содержит корректный WSS URL")
+
+                                        logger.info(
+                                            "Twitch запросил перенос EventSub-сессии; подключаем новый WebSocket"
+                                        )
+                                        replacement = await sockets.enter_async_context(
+                                            session.ws_connect(
+                                                reconnect_url,
+                                                autoping=True,
+                                                autoclose=True,
+                                                max_msg_size=2**20,
+                                            )
+                                        )
+                                        replacement_welcome = await asyncio.wait_for(
+                                            replacement.receive(), timeout=15
+                                        )
+                                        if replacement_welcome.type != aiohttp.WSMsgType.TEXT:
+                                            raise RuntimeError(
+                                                "Новый EventSub WebSocket не прислал session_welcome"
+                                            )
+                                        replacement_payload = json.loads(replacement_welcome.data)
+                                        if replacement_payload.get("metadata", {}).get("message_type") != "session_welcome":
+                                            raise RuntimeError(
+                                                "Новый EventSub WebSocket не подтвердил session_welcome"
+                                            )
+
+                                        replacement_session = replacement_payload.get("payload", {}).get("session", {})
+                                        if not replacement_session.get("id"):
+                                            raise RuntimeError(
+                                                "Новый EventSub session_welcome не содержит session_id"
+                                            )
+
+                                        # Twitch transfers existing subscriptions to this socket.
+                                        # Do not create duplicate subscriptions after a reconnect.
+                                        ws = replacement
+                                        keepalive = int(
+                                            replacement_session.get("keepalive_timeout_seconds") or keepalive
+                                        )
+                                        last_message = time.monotonic()
+                                        last_channel_check = last_message
+                                        logger.info("EventSub WebSocket успешно перенесён; подписки сохранены")
+                                        continue
                                     elif kind == "revocation":
                                         sub = envelope.get("payload", {}).get("subscription", {})
-                                        logger.error("EventSub подписка отозвана: %s (%s)", sub.get("type"), sub.get("status"))
-                                        raise RuntimeError(f"EventSub подписка отозвана: {sub.get('status')}")
-                                elif incoming.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR):
+                                        logger.error(
+                                            "EventSub подписка отозвана: %s (%s)",
+                                            sub.get("type"),
+                                            sub.get("status"),
+                                        )
+                                        raise RuntimeError(
+                                            f"EventSub подписка отозвана: {sub.get('status')}"
+                                        )
+                                elif incoming.type in (
+                                    aiohttp.WSMsgType.CLOSED,
+                                    aiohttp.WSMsgType.CLOSE,
+                                    aiohttp.WSMsgType.ERROR,
+                                ):
                                     raise RuntimeError(f"EventSub WebSocket закрыт: {incoming.data}")
+
                             if now - last_message > keepalive + 10:
                                 raise RuntimeError("Истёк таймаут EventSub keepalive")
+
                             if now - last_channel_check >= 20:
                                 current_names = load_channels()
                                 if set(current_names) != set(names):
-                                    logger.info("Список Twitch-каналов изменился — пересоздаём EventSub-подписки")
+                                    logger.info(
+                                        "Список Twitch-каналов изменился — пересоздаём EventSub-подписки"
+                                    )
                                     break
                                 last_channel_check = now
                 except asyncio.CancelledError:
