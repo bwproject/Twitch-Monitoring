@@ -187,6 +187,7 @@ class TwitchEventSubBot:
             username=self.bot_login,
             channels=sorted(subscribed),
             subscribed_channels=sorted(subscribed),
+            configured_channels=sorted(set(names)),
             error="Частичные ошибки подписки: " + " | ".join(failures) if failures else None,
         )
         return subscribed
@@ -266,10 +267,20 @@ class TwitchEventSubBot:
                         username=self.bot_login,
                         channels=[],
                         subscribed_channels=[],
+                        configured_channels=[],
                         error="Нет подключённых Twitch-каналов",
                     )
                     await asyncio.sleep(15)
                     continue
+                update_runtime_status(
+                    "twitch_chat",
+                    state="connecting",
+                    username=self.bot_login,
+                    configured_channels=sorted(set(names)),
+                    channels=sorted(self.subscribed_channels),
+                    subscribed_channels=sorted(self.subscribed_channels),
+                    error=None,
+                )
                 try:
                     # AsyncExitStack keeps the old socket alive until Twitch confirms
                     # that the replacement socket has received its session_welcome.
@@ -395,6 +406,7 @@ class TwitchEventSubBot:
                         username=self.bot_login,
                         channels=sorted(self.subscribed_channels),
                         subscribed_channels=sorted(self.subscribed_channels),
+                        configured_channels=sorted(set(names)),
                         error=str(exc),
                     )
                     logger.exception("Twitch EventSub worker error")
@@ -404,7 +416,7 @@ class TwitchEventSubBot:
 
 async def start_chat_bot() -> None:
     apply_integration_settings()
-    update_runtime_status("twitch_chat", state="connecting", channels=[], subscribed_channels=[], error=None)
+    update_runtime_status("twitch_chat", state="connecting", channels=[], subscribed_channels=[], configured_channels=[], error=None)
     bot = TwitchEventSubBot()
     await bot.run()
 
