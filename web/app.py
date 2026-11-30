@@ -674,6 +674,48 @@ def _valid_command_map(value):
         result[name] = {"text": text}
     return result
 
+@router.get("/admin/api/chat-commands/all")
+async def admin_get_all_chat_commands(request: Request):
+    user = require_user(request)
+    if not user:
+        return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    if user.get("role") != "admin":
+        return JSONResponse({"error": "Только администратор"}, status_code=403)
+
+    global_commands = _read_command_file(GLOBAL_CHAT_COMMANDS_FILE)
+    user_commands = _read_command_file(USER_CHAT_COMMANDS_FILE)
+    global_auto = _read_command_file(GLOBAL_CHAT_AUTOMATIONS_FILE)
+    user_auto = _read_command_file(USER_CHAT_AUTOMATIONS_FILE)
+
+    def command_list(commands):
+        if not isinstance(commands, dict):
+            return []
+        return [{"name": key, "text": value if isinstance(value, str) else value.get("text", "")}
+                for key, value in sorted(commands.items()) if isinstance(value, (str, dict))]
+
+    groups = [{
+        "key": "global",
+        "title": "Глобальные команды",
+        "kind": "global",
+        "commands": command_list(global_commands),
+        "automations": global_auto.get("items", []) if isinstance(global_auto.get("items", []), list) else []
+    }]
+    for account in sorted(load_users(), key=lambda item: str(item.get("username", "")).lower()):
+        username = str(account.get("username", "")).strip()
+        if not username or account.get("role") == "admin":
+            continue
+        commands = user_commands.get(username, {})
+        automations = user_auto.get(username, [])
+        groups.append({
+            "key": username,
+            "title": f"Пользователь: {username}",
+            "kind": "user",
+            "commands": command_list(commands),
+            "automations": automations if isinstance(automations, list) else []
+        })
+    return {"groups": groups}
+
+
 @router.get("/admin/api/chat-commands")
 async def admin_get_chat_commands(request: Request):
     user = require_user(request)
