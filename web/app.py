@@ -710,3 +710,81 @@ async def admin_put_chat_commands(request: Request):
         return {"ok": True, "scope": scope, "count": len(commands)}
     except (ValueError, TypeError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+@router.get("/commands", include_in_schema=False)
+@router.get("/commands/", include_in_schema=False)
+async def chat_commands_page():
+    return FileResponse(TEMPLATES_DIR / "commands.html")
+
+# Timer and Twitch follow-event automations are stored separately from chat commands.
+USER_CHAT_AUTOMATIONS_FILE = ADMIN_DATA_DIR / "user_chat_automations.json"
+GLOBAL_CHAT_AUTOMATIONS_FILE = TWITCH_CHAT_COMMANDS_DIR / "global_automations.json"
+
+def _valid_automations(value):
+    if not isinstance(value, list):
+        raise ValueError("Ожидается список автоматизаций")
+    if len(value) > 100:
+        raise ValueError("Можно создать не более 100 автоматизаций")
+    result = []
+    seen = set()
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("Некорректная автоматизация")
+        kind = str(item.get("type", "")).strip().lower()
+        if kind not in {"timer", "follow"}:
+            raise ValueError("Тип должен быть timer или follow")
+        message = str(item.get("message", "")).strip()
+        if not message or len(message) > 500:
+            raise ValueError("Текст сообщения должен содержать от 1 до 500 символов")
+        identifier = str(item.get("id", "")).strip() or uuid.uuid4().hex[:12]
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", identifier) or identifier in seen:
+            raise ValueError("Некорректный или повторяющийся ID автоматизации")
+        seen.add(identifier)
+        entry = {"id": identifier, "type": kind, "message": message,
+                 "enabled": bool(item.get("enabled", True))}
+        if kind == "timer":
+            try:
+                interval = int(item.get("interval_minutes", 60))
+            except (TypeError, ValueError):
+                raise ValueError("Интервал должен быть числом минут")
+            if interval < 5 or interval > 1440:
+                raise ValueError("Интервал таймера: от 5 до 1440 минут")
+            entry["interval_minutes"] = interval
+        result.append(entry)
+    return result
+
+@router.get("/admin/api/chat-automations")
+async def admin_get_chat_automations(request: Request):
+    user = require_user(request)
+    if not user:
+        return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    if user.get("role") == "admin":
+        stored = _read_command_file(GLOBAL_CHAT_AUTOMATIONS_FILE)
+        items = stored.get("items", [])
+        scope = "global"
+    else:
+        stored = _read_command_file(USER_CHAT_AUTOMATIONS_FILE)
+        items = stored.get(user["username"], [])
+        scope = "user"
+    return {"scope": scope, "automations": items if isinstance(items, list) else []}
+
+@router.put("/admin/api/chat-automations")
+async def admin_put_chat_automations(request: Request):
+    user = require_user(request)
+    if not user:
+        return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    try:
+        payload = await request.json()
+        items = _valid_automations(payload.get("automations") if isinstance(payload, dict) else None)
+        if user.get("role") == "admin":
+            save_json(GLOBAL_CHAT_AUTOMATIONS_FILE, {"items": items})
+            scope = "global"
+        else:
+            stored = _read_command_file(USER_CHAT_AUTOMATIONS_FILE)
+            stored[user["username"]] = items
+            save_json(USER_CHAT_AUTOMATIONS_FILE, stored)
+            scope = "user"
+        return {"ok": True, "scope": scope, "count": len(items)}
+    except (ValueError, TypeError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
