@@ -156,7 +156,7 @@ class TwitchEventSubBot:
     async def subscribe(self, session_id: str, names: list[str]) -> set[str]:
         channel_ids = await self.resolve_channels(names)
         subscribed: set[str] = set()
-        failures: list[str] = []
+        failures: list[str] = [f"#{name}: канал не найден через Twitch API" for name in sorted(set(names) - set(channel_ids))]
         for login, broadcaster_id in channel_ids.items():
             body = {
                 "type": "channel.chat.message",
@@ -255,7 +255,6 @@ class TwitchEventSubBot:
             self.session = session
             await self.validate_token()
             backoff = 2
-            reconnect_url = EVENTSUB_WS
             while True:
                 names = load_channels()
                 if not names:
@@ -264,10 +263,8 @@ class TwitchEventSubBot:
                     await asyncio.sleep(15)
                     continue
                 try:
-                    logger.info("Подключение EventSub WebSocket: %s", reconnect_url)
-                    async with session.ws_connect(reconnect_url, autoping=True, autoclose=True, max_msg_size=2**20) as ws:
-                        reconnecting = reconnect_url != EVENTSUB_WS
-                        reconnect_url = EVENTSUB_WS
+                    logger.info("Подключение EventSub WebSocket: %s", EVENTSUB_WS)
+                    async with session.ws_connect(EVENTSUB_WS, autoping=True, autoclose=True, max_msg_size=2**20) as ws:
                         welcome = await asyncio.wait_for(ws.receive(), timeout=15)
                         if welcome.type != aiohttp.WSMsgType.TEXT:
                             raise RuntimeError(f"EventSub не прислал welcome: {welcome.type}")
@@ -279,11 +276,7 @@ class TwitchEventSubBot:
                         keepalive = int(session_data.get("keepalive_timeout_seconds") or 10)
                         if not session_id:
                             raise RuntimeError("EventSub welcome не содержит session_id")
-                        if not reconnecting:
-                            await self.subscribe(session_id, names)
-                        else:
-                            logger.info("EventSub-сессия успешно перенесена, подписки сохранены: %s", sorted(self.subscribed_channels))
-                            update_runtime_status("twitch_chat", state="connected", username=self.bot_login, channels=sorted(self.subscribed_channels), subscribed_channels=sorted(self.subscribed_channels), error=None)
+                        await self.subscribe(session_id, names)
                         backoff = 2
                         last_message = time.monotonic()
                         last_channel_check = time.monotonic()
@@ -306,7 +299,7 @@ class TwitchEventSubBot:
                                         reconnect_url = str(envelope.get("payload", {}).get("session", {}).get("reconnect_url") or "")
                                         if not reconnect_url:
                                             raise RuntimeError("EventSub reconnect не содержит reconnect_url")
-                                        logger.info("Twitch запросил перенос EventSub-сессии")
+                                        logger.info("Twitch запросил перенос EventSub-сессии; переподключаемся и восстанавливаем подписки")
                                         break
                                     elif kind == "revocation":
                                         sub = envelope.get("payload", {}).get("subscription", {})
@@ -320,7 +313,6 @@ class TwitchEventSubBot:
                                 current_names = load_channels()
                                 if set(current_names) != set(names):
                                     logger.info("Список Twitch-каналов изменился — пересоздаём EventSub-подписки")
-                                    reconnect_url = EVENTSUB_WS
                                     break
                                 last_channel_check = now
                 except asyncio.CancelledError:
