@@ -34,9 +34,16 @@ def load_commands(streamer):
     local_file = TWITCH_CHAT_COMMANDS_DIR / f"{streamer}_commands.json"
     user_file = _user_commands_file()
     users = load_users()
-    # Personal commands are server-wide: every viewer can invoke them in every joined chat.
+    # Personal commands are available only in chats assigned to their owner.
     owners = sorted(
-        str(user.get("username", "")).strip()
+        (
+            str(user.get("username", "")).strip(),
+            tuple(sorted(
+                str(channel).strip().lower()
+                for channel in user.get("streamers", [])
+                if str(channel).strip()
+            )) if isinstance(user.get("streamers", []), list) else (),
+        )
         for user in users
         if user.get("enabled", True) and user.get("role") != "admin"
         and str(user.get("username", "")).strip()
@@ -50,7 +57,9 @@ def load_commands(streamer):
     # Legacy per-channel commands remain supported.
     commands.update(_load_json(local_file))
     user_data = _load_json(user_file)
-    for username in owners:
+    for username, assigned_channels in owners:
+        if streamer not in assigned_channels:
+            continue
         user_commands = user_data.get(username, {})
         if isinstance(user_commands, dict):
             commands.update(user_commands)
