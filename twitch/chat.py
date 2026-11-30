@@ -217,69 +217,74 @@ class TwitchEventSubBot:
             logger.info("Ответ отправлен в Twitch #%s", channel_id)
 
     async def process_automations(self) -> None:
-        """Run per-channel timer messages and poll the newest follower when configured."""
+        """Run per-channel timer messages and poll new followers when configured."""
         now = time.monotonic()
         for channel in sorted(self.subscribed_channels):
             channel_id = self.channel_ids.get(channel)
             if not channel_id:
                 continue
             items = get_automations(channel)
+            follow_items = [item for item in items if item.get("type") == "follow"]
             for item in items:
-                kind = str(item.get("type", ""))
+                if item.get("type") != "timer":
+                    continue
                 identifier = str(item.get("id", ""))
                 message = str(item.get("message", "")).strip()
                 if not identifier or not message:
                     continue
                 key = f"{channel}:{item.get('scope')}:{item.get('owner')}:{identifier}"
-                if kind == "timer":
+                try:
+                    interval = max(5, min(1440, int(item.get("interval_minutes", 60)))) * 60
+                except (TypeError, ValueError):
+                    continue
+                last = self.timer_last_sent.setdefault(key, now)
+                if now - last >= interval:
                     try:
-                        interval = max(5, min(1440, int(item.get("interval_minutes", 60)))) * 60
-                    except (TypeError, ValueError):
-                        continue
-                    last = self.timer_last_sent.setdefault(key, now)
-                    if now - last >= interval:
-                        try:
-                            await self.send_chat_message(channel_id, message)
-                            self.timer_last_sent[key] = now
-                        except Exception:
-                            logger.exception("Не удалось отправить таймерное сообщение в #%s", channel)
-                elif kind == "follow" and now - self.follow_poll_at.get(channel, 0) >= 60:
-                    self.follow_poll_at[channel] = now
-                    try:
-                        payload = await self.api_request(
-                            "GET", "channels/followers",
-                            params={"broadcaster_id": channel_id, "moderator_id": self.bot_id, "first": 100},
-                        )
-                        followers = payload.get("data", [])
-                        current_ids = {
-                            str(follower.get("user_id", ""))
-                            for follower in followers if follower.get("user_id")
-                        }
-                        seen = self.follow_seen.get(channel)
-                        if seen is None:
-                            # Establish a baseline on first run; do not greet old followers.
-                            self.follow_seen[channel] = current_ids
-                            continue
-                        new_followers = [
-                            follower for follower in reversed(followers)
-                            if str(follower.get("user_id", "")) and str(follower.get("user_id", "")) not in seen
-                        ]
-                        seen.update(current_ids)
-                        if len(seen) > 500:
-                            self.follow_seen[channel] = set(list(seen)[-250:])
-                            seen = self.follow_seen[channel]
-                        for follower in new_followers:
-                            user_name = str(follower.get("user_name") or "Новый зритель")
+                        await self.send_chat_message(channel_id, message)
+                        self.timer_last_sent[key] = now
+                    except Exception:
+                        logger.exception("Не удалось отправить таймерное сообщение в #%s", channel)
+
+            if not follow_items or now - self.follow_poll_at.get(channel, 0) < 60:
+                continue
+            self.follow_poll_at[channel] = now
+            try:
+                payload = await self.api_request(
+                    "GET", "channels/followers",
+                    params={"broadcaster_id": channel_id, "moderator_id": self.bot_id, "first": 100},
+                )
+                followers = payload.get("data", [])
+                current_ids = {
+                    str(follower.get("user_id", ""))
+                    for follower in followers if follower.get("user_id")
+                }
+                seen = self.follow_seen.get(channel)
+                if seen is None:
+                    # Establish a baseline on first run; do not greet old followers.
+                    self.follow_seen[channel] = current_ids
+                    continue
+                new_followers = [
+                    follower for follower in reversed(followers)
+                    if str(follower.get("user_id", "")) and str(follower.get("user_id", "")) not in seen
+                ]
+                seen.update(current_ids)
+                if len(seen) > 500:
+                    self.follow_seen[channel] = set(list(seen)[-250:])
+                for follower in new_followers:
+                    user_name = str(follower.get("user_name") or "Новый зритель")
+                    for item in follow_items:
+                        message = str(item.get("message", "")).strip()
+                        if message:
                             rendered = message.replace("{user}", user_name).replace("{channel}", channel)
                             await self.send_chat_message(channel_id, rendered)
-                    except Exception as exc:
-                        last_error = self.automation_error_at.get(channel, 0)
-                        if now - last_error >= 300:
-                            logger.warning(
-                                "Не удалось проверить новых фолловеров #%s. Проверь moderator:read:followers "
-                                "и права модератора аккаунта бота: %s", channel, exc
-                            )
-                            self.automation_error_at[channel] = now
+            except Exception as exc:
+                last_error = self.automation_error_at.get(channel, 0)
+                if now - last_error >= 300:
+                    logger.warning(
+                        "Не удалось проверить новых фолловеров #%s. Проверь moderator:read:followers "
+                        "и права модератора аккаунта бота: %s", channel, exc
+                    )
+                    self.automation_error_at[channel] = now
 
     async def handle_notification(self, envelope: dict) -> None:
         metadata = envelope.get("metadata", {})
