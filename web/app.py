@@ -942,6 +942,11 @@ def _obs_hud_valid(payload):
                 elif kind == "qr" and value and not re.match(r"^(https?://|tg://)", value, re.I):
                     raise ValueError("QR-код должен содержать http(s) или tg:// ссылку")
                 item = {"type": kind, "value": value, "color": color, "size": size}
+                if kind == "text":
+                    font_family = str(element.get("font_family", "Arial")).strip()
+                    if font_family not in {"Arial", "Inter", "Roboto", "Verdana", "Georgia", "serif", "sans-serif", "monospace"}:
+                        raise ValueError("Недопустимый шрифт текста")
+                    item["font_family"] = font_family
                 if kind == "divider":
                     try: height = int(element.get("height", 80))
                     except (TypeError, ValueError): raise ValueError("Высота разделителя должна быть числом")
