@@ -1011,3 +1011,29 @@ async def obs_hud_put_banner(request: Request, owner: str | None = None):
         return {"ok": True, "scope": kind, "owner": key, "count": len(settings["items"])}
     except (ValueError, TypeError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+@router.get("/obs-hud/banner/view", include_in_schema=False)
+async def obs_hud_banner_view_page():
+    return FileResponse(TEMPLATES_DIR / "obs_banner_view.html")
+
+@router.get("/obs-hud/banner/config", include_in_schema=False)
+async def obs_hud_banner_public_config(owner: str):
+    """Public, read-only payload for an OBS Browser Source overlay."""
+    data = _read_obs_hud()
+    if owner == "global":
+        target = ("global", "global")
+        saved_settings = data.get("global_settings", {})
+    else:
+        account = next((item for item in load_users()
+                        if str(item.get("username", "")).lower() == owner.lower()
+                        and item.get("role") != "admin"), None)
+        if account is None:
+            return JSONResponse({"error": "Профиль не найден"}, status_code=404)
+        key = account["username"]
+        target = ("user", key)
+        all_settings = data.get("user_settings", {})
+        saved_settings = all_settings.get(key, {}) if isinstance(all_settings, dict) else {}
+    interval = saved_settings.get("interval_seconds", 30) if isinstance(saved_settings, dict) else 30
+    return {"owner": target[1], "interval_seconds": interval,
+            "items": _obs_hud_get_items(data, target)}
