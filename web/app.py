@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json, re, os, uuid, hmac, hashlib, time
+import json, re, os, uuid, hmac, hashlib, time, base64
 from urllib.parse import parse_qsl
 from datetime import datetime, timezone
 from pathlib import Path
@@ -927,8 +927,16 @@ def _obs_hud_valid(payload):
                 if not re.fullmatch(r"#[0-9a-fA-F]{6}", color): raise ValueError("Цвет элемента должен быть HEX")
                 size = max(12, min(160, int(element.get("size", 32))))
                 if kind == "text": value = value[:1000]
-                elif kind == "image" and value and not re.match(r"^https?://", value, re.I):
-                    raise ValueError("Изображение должно иметь публичный http(s) URL")
+                elif kind == "image" and value:
+                    if value.startswith("data:image/svg+xml;base64,"):
+                        try:
+                            svg = base64.b64decode(value.split(",", 1)[1], validate=True).decode("utf-8")
+                        except Exception:
+                            raise ValueError("Некорректный SVG")
+                        if len(svg) > 75000 or re.search(r"<\\s*(script|foreignObject)|\\bon[a-z]+\\s*=|javascript:|<!ENTITY|<!DOCTYPE", svg, re.I):
+                            raise ValueError("SVG содержит небезопасные конструкции или слишком велик")
+                    elif not re.match(r"^https?://", value, re.I):
+                        raise ValueError("Изображение должно быть URL или безопасным SVG")
                 elif kind == "icon" and value and not re.fullmatch(r"(?:fa-solid|fa-regular|fa-brands|fas|far|fab) fa-[a-z0-9-]{1,60}", value):
                     raise ValueError("Пример класса иконки: fa-brands fa-vk")
                 elif kind == "qr" and value and not re.match(r"^(https?://|tg://)", value, re.I):
@@ -1022,4 +1030,4 @@ async def obs_hud_banner_public_config(owner: str):
         if account is None: return JSONResponse({"error": "Профиль не найден"}, status_code=404)
         key = account["username"]
         settings = data.get("user_settings", {}).get(key, {})
-    return {"owner": key, "groups": settings.get("groups", []) if isinstance(settings, dict) else {}}
+    return {"owner": key, "groups": settings.get("groups", []) if isinstance(settings, dict) else []}
