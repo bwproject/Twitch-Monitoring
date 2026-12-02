@@ -11,7 +11,7 @@ from web.auth import authenticate, get_session_secret, load_users, save_users
 from runtime_status import snapshot as runtime_status_snapshot
 from runtime_config import save_integration_settings, integration_status
 from twitch.api import get_streamer_status, get_live_preview
-from paths import ROOT_DIR, TWITCH_STREAMERS_FILE, TWITCH_STREAMER_CONFIG_DIR, APPLICATIONS_FILE, TEMPLATES_DIR
+from paths import ROOT_DIR, TWITCH_STREAMERS_FILE, TWITCH_STREAMER_CONFIG_DIR, APPLICATIONS_FILE, TEMPLATES_DIR, DATA_DIR
 
 BASE_DIR = ROOT_DIR
 STREAMERS_FILE = TWITCH_STREAMERS_FILE
@@ -852,5 +852,157 @@ async def admin_put_chat_automations(request: Request):
             save_json(USER_CHAT_AUTOMATIONS_FILE, stored)
             scope = "user"
         return {"ok": True, "scope": scope, "count": len(items)}
+    except (ValueError, TypeError) as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+# ============================================================
+# OBS HUD — per-account banner builder
+# ============================================================
+OBS_HUD_FILE = DATA_DIR / "obs_hud" / "banner_settings.json"
+
+def _read_obs_hud():
+    value = load_json(OBS_HUD_FILE)
+    return value if isinstance(value, dict) else {"global": [], "users": {}}
+
+def _obs_hud_target(actor, owner=None):
+    if actor.get("role") != "admin":
+        if owner not in (None, "", actor["username"]):
+            return None, JSONResponse({"error": "Нет доступа к настройкам другого пользователя"}, status_code=403)
+        return ("user", actor["username"]), None
+    if owner in (None, "", "global"):
+        return ("global", "global"), None
+    target = next((item for item in load_users()
+                   if str(item.get("username", "")).lower() == str(owner).lower()
+                   and item.get("role") != "admin"), None)
+    if target is None:
+        return None, JSONResponse({"error": "Пользователь не найден"}, status_code=404)
+    return ("user", target["username"]), None
+
+def _obs_hud_get_items(data, target):
+    kind, key = target
+    if kind == "global":
+        items = data.get("global", [])
+    else:
+        users = data.get("users", {})
+        items = users.get(key, []) if isinstance(users, dict) else []
+    return items if isinstance(items, list) else []
+
+def _obs_hud_valid(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Ожидается объект настроек")
+    try:
+        interval = int(payload.get("interval_seconds", 30))
+    except (TypeError, ValueError):
+        raise ValueError("Интервал должен быть числом секунд")
+    if interval < 5 or interval > 300:
+        raise ValueError("Интервал смены баннеров: от 5 до 300 секунд")
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list) or len(raw_items) > 50:
+        raise ValueError("Добавьте от 0 до 50 элементов баннера")
+    items = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            raise ValueError("Некорректный элемент баннера")
+        kind = str(item.get("type", "banner")).strip().lower()
+        if kind not in {"banner", "spacer"}:
+            raise ValueError("Неизвестный тип элемента баннера")
+        name = str(item.get("name", "")).strip()[:80]
+        if kind == "spacer":
+            items.append({"type": "spacer", "name": name or "Разделитель"})
+            continue
+        image = str(item.get("image", "")).strip()
+        if image and (len(image) > 1000 or not re.match(r"^https?://", image, re.I)):
+            raise ValueError("Ссылка на логотип должна начинаться с http:// или https://")
+        background = str(item.get("background", "#2563eb")).strip()
+        color = str(item.get("color", "#ffffff")).strip()
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", background):
+            raise ValueError("Цвет фона должен быть в формате HEX")
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            raise ValueError("Цвет текста должен быть в формате HEX")
+        texts = item.get("texts", [])
+        if not isinstance(texts, list):
+            raise ValueError("Тексты баннера должны быть списком")
+        texts = [str(value).strip()[:500] for value in texts[:4] if str(value).strip()]
+        if not name:
+            name = "Новый баннер"
+        items.append({"type": "banner", "name": name, "image": image,
+                      "background": background, "color": color, "texts": texts})
+    return {"interval_seconds": interval, "items": items}
+
+@router.get("/obs-hud", include_in_schema=False)
+@router.get("/obs-hud/", include_in_schema=False)
+async def obs_hud_page():
+    return FileResponse(TEMPLATES_DIR / "obs_hud.html")
+
+@router.get("/obs-hud/banner", include_in_schema=False)
+@router.get("/obs-hud/banner/", include_in_schema=False)
+async def obs_hud_banner_page():
+    return FileResponse(TEMPLATES_DIR / "obs_banner.html")
+
+@router.get("/admin/api/obs-hud/overview")
+async def obs_hud_overview(request: Request):
+    actor = require_user(request)
+    if not actor:
+        return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    data = _read_obs_hud()
+    if actor.get("role") != "admin":
+        items = _obs_hud_get_items(data, ("user", actor["username"]))
+        return {"scope": "user", "groups": [{"kind": "user", "key": actor["username"],
+                "title": "Мои настройки", "banner_count": len(items)}]}
+    groups = [{"kind": "global", "key": "global", "title": "Глобальные настройки",
+               "banner_count": len(_obs_hud_get_items(data, ("global", "global")))}]
+    for account in sorted(load_users(), key=lambda item: str(item.get("username", "")).lower()):
+        username = str(account.get("username", "")).strip()
+        if not username or account.get("role") == "admin":
+            continue
+        items = _obs_hud_get_items(data, ("user", username))
+        groups.append({"kind": "user", "key": username, "title": f"Пользователь: {username}",
+                       "banner_count": len(items)})
+    return {"scope": "global", "groups": groups}
+
+@router.get("/admin/api/obs-hud/banner")
+async def obs_hud_get_banner(request: Request, owner: str | None = None):
+    actor = require_user(request)
+    if not actor:
+        return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    target, error = _obs_hud_target(actor, owner)
+    if error:
+        return error
+    data = _read_obs_hud()
+    kind, key = target
+    return {"scope": kind, "owner": key, "interval_seconds": 30,
+            **({"items": _obs_hud_get_items(data, target)}),
+            "settings": data.get("global_settings", {}) if kind == "global" else {}}
+
+@router.put("/admin/api/obs-hud/banner")
+async def obs_hud_put_banner(request: Request, owner: str | None = None):
+    actor = require_user(request)
+    if not actor:
+        return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    target, error = _obs_hud_target(actor, owner)
+    if error:
+        return error
+    try:
+        payload = await request.json()
+        settings = _obs_hud_valid(payload)
+        data = _read_obs_hud()
+        kind, key = target
+        if kind == "global":
+            data["global"] = settings["items"]
+            data["global_settings"] = {"interval_seconds": settings["interval_seconds"]}
+        else:
+            users = data.get("users")
+            if not isinstance(users, dict):
+                users = {}
+            users[key] = settings["items"]
+            data["users"] = users
+            intervals = data.get("user_settings")
+            if not isinstance(intervals, dict):
+                intervals = {}
+            intervals[key] = {"interval_seconds": settings["interval_seconds"]}
+            data["user_settings"] = intervals
+        save_json(OBS_HUD_FILE, data)
+        return {"ok": True, "scope": kind, "owner": key, "count": len(settings["items"])}
     except (ValueError, TypeError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
