@@ -931,7 +931,7 @@ def _obs_hud_valid(payload):
                 kind = str(element.get("type", "text")).lower()
                 if kind not in {"text", "image", "icon", "qr", "divider"}: raise ValueError("Неизвестный тип элемента")
                 value = str(element.get("value", "")).strip()
-                if len(value) > (110000 if kind == "image" else 10000): raise ValueError("Содержимое элемента слишком большое")
+                if len(value) > (2800000 if kind == "image" else 10000): raise ValueError("Содержимое элемента слишком большое")
                 color = str(element.get("color", "#ffffff"))
                 if not re.fullmatch(r"#[0-9a-fA-F]{6}", color): raise ValueError("Цвет элемента должен быть HEX")
                 size = max(1, min(40, int(element.get("size", 4)))) if kind == "divider" else max(12, min(160, int(element.get("size", 32))))
@@ -944,8 +944,15 @@ def _obs_hud_valid(payload):
                             raise ValueError("Некорректный SVG")
                         if len(svg) > 75000 or re.search(r"<\\s*(script|foreignObject)|\\bon[a-z]+\\s*=|javascript:|<!ENTITY|<!DOCTYPE", svg, re.I):
                             raise ValueError("SVG содержит небезопасные конструкции или слишком велик")
+                    elif value.startswith("data:image/gif;base64,"):
+                        try:
+                            gif = base64.b64decode(value.split(",", 1)[1], validate=True)
+                        except Exception:
+                            raise ValueError("Некорректный GIF")
+                        if len(gif) > 2000000 or not gif.startswith((b"GIF87a", b"GIF89a")):
+                            raise ValueError("GIF должен быть корректным и не больше 2 МБ")
                     elif not re.match(r"^https?://", value, re.I):
-                        raise ValueError("Изображение должно быть URL или безопасным SVG")
+                        raise ValueError("Изображение должно быть URL, GIF или безопасным SVG")
                 elif kind == "icon" and value and not re.fullmatch(r"(?:fa-solid|fa-regular|fa-brands|fas|far|fab) fa-[a-z0-9-]{1,60}", value):
                     raise ValueError("Пример класса иконки: fa-brands fa-vk")
                 elif kind == "qr" and value and not re.match(r"^(https?://|tg://)", value, re.I):
@@ -955,7 +962,11 @@ def _obs_hud_valid(payload):
                     font_family = str(element.get("font_family", "Arial")).strip()
                     if font_family not in {"Arial", "Inter", "Roboto", "Verdana", "Georgia", "serif", "sans-serif", "monospace"}:
                         raise ValueError("Недопустимый шрифт текста")
+                    text_align = str(element.get("align", "center")).lower()
+                    if text_align not in {"left", "center", "right"}:
+                        raise ValueError("Выравнивание текста: слева, по центру или справа")
                     item["font_family"] = font_family
+                    item["align"] = text_align
                 if kind == "divider":
                     try: height = int(element.get("height", 80))
                     except (TypeError, ValueError): raise ValueError("Высота разделителя должна быть числом")
