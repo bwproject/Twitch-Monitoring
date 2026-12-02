@@ -971,9 +971,14 @@ async def obs_hud_get_banner(request: Request, owner: str | None = None):
         return error
     data = _read_obs_hud()
     kind, key = target
-    return {"scope": kind, "owner": key, "interval_seconds": 30,
-            **({"items": _obs_hud_get_items(data, target)}),
-            "settings": data.get("global_settings", {}) if kind == "global" else {}}
+    if kind == "global":
+        saved_settings = data.get("global_settings", {})
+    else:
+        all_settings = data.get("user_settings", {})
+        saved_settings = all_settings.get(key, {}) if isinstance(all_settings, dict) else {}
+    return {"scope": kind, "owner": key,
+            "interval_seconds": int(saved_settings.get("interval_seconds", 30)) if isinstance(saved_settings, dict) else 30,
+            "items": _obs_hud_get_items(data, target)}
 
 @router.put("/admin/api/obs-hud/banner")
 async def obs_hud_put_banner(request: Request, owner: str | None = None):
