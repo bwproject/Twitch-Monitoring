@@ -963,19 +963,23 @@ async def obs_hud_overview(request: Request):
     if not actor:
         return JSONResponse({"error": "Требуется вход"}, status_code=401)
     data = _read_obs_hud()
+    def banner_count(settings):
+        return sum(len(group.get("banners", [])) for group in settings.get("groups", [])
+                   if isinstance(group, dict)) if isinstance(settings, dict) else 0
     if actor.get("role") != "admin":
-        items = _obs_hud_get_items(data, ("user", actor["username"]))
+        settings = data.get("user_settings", {}).get(actor["username"], {})
         return {"scope": "user", "groups": [{"kind": "user", "key": actor["username"],
-                "title": "Мои настройки", "banner_count": len(items)}]}
+                "title": "Мои настройки", "banner_count": banner_count(settings)}]}
+    global_settings = data.get("global_settings", {})
     groups = [{"kind": "global", "key": "global", "title": "Глобальные настройки",
-               "banner_count": len(_obs_hud_get_items(data, ("global", "global")))}]
+               "banner_count": banner_count(global_settings)}]
     for account in sorted(load_users(), key=lambda item: str(item.get("username", "")).lower()):
         username = str(account.get("username", "")).strip()
         if not username or account.get("role") == "admin":
             continue
-        items = _obs_hud_get_items(data, ("user", username))
+        settings = data.get("user_settings", {}).get(username, {})
         groups.append({"kind": "user", "key": username, "title": f"Пользователь: {username}",
-                       "banner_count": len(items)})
+                       "banner_count": banner_count(settings)})
     return {"scope": "global", "groups": groups}
 
 @router.get("/admin/api/obs-hud/banner")
