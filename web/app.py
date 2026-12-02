@@ -920,7 +920,7 @@ def _obs_hud_valid(payload):
             for element in elements:
                 if not isinstance(element, dict): raise ValueError("Некорректный элемент")
                 kind = str(element.get("type", "text")).lower()
-                if kind not in {"text", "image", "icon", "qr"}: raise ValueError("Неизвестный тип элемента")
+                if kind not in {"text", "image", "icon", "qr", "divider"}: raise ValueError("Неизвестный тип элемента")
                 value = str(element.get("value", "")).strip()
                 if len(value) > (110000 if kind == "image" else 10000): raise ValueError("Содержимое элемента слишком большое")
                 color = str(element.get("color", "#ffffff"))
@@ -941,7 +941,12 @@ def _obs_hud_valid(payload):
                     raise ValueError("Пример класса иконки: fa-brands fa-vk")
                 elif kind == "qr" and value and not re.match(r"^(https?://|tg://)", value, re.I):
                     raise ValueError("QR-код должен содержать http(s) или tg:// ссылку")
-                clean.append({"type": kind, "value": value, "color": color, "size": size})
+                item = {"type": kind, "value": value, "color": color, "size": size}
+                if kind == "divider":
+                    try: height = int(element.get("height", 80))
+                    except (TypeError, ValueError): raise ValueError("Высота разделителя должна быть числом")
+                    item["height"] = max(20, min(500, height))
+                clean.append(item)
             banners.append({"name": str(banner.get("name", "Баннер"))[:80],
                             "duration_seconds": duration, "background": bg, "elements": clean})
         groups.append({"name": name, "gap_seconds": gap, "banners": banners})
