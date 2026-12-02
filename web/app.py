@@ -914,6 +914,9 @@ def _obs_hud_valid(payload):
             if not 1 <= duration <= 3600: raise ValueError("Время показа: от 1 до 3600 секунд")
             bg = str(banner.get("background", "#2563eb")).strip()
             if not re.fullmatch(r"#[0-9a-fA-F]{6}", bg): raise ValueError("Цвет фона должен быть HEX")
+            try: border_radius = int(banner.get("border_radius", 0))
+            except (TypeError, ValueError): raise ValueError("Скругление углов должно быть числом")
+            border_radius = max(0, min(100, border_radius))
             elements = banner.get("elements", [])
             if not isinstance(elements, list) or len(elements) > 20: raise ValueError("До 20 элементов в одном баннере")
             clean = []
@@ -953,7 +956,8 @@ def _obs_hud_valid(payload):
                     item["height"] = max(20, min(500, height))
                 clean.append(item)
             banners.append({"name": str(banner.get("name", "Баннер"))[:80],
-                            "duration_seconds": duration, "background": bg, "elements": clean})
+                            "duration_seconds": duration, "background": bg,
+                            "border_radius": border_radius, "elements": clean})
         groups.append({"name": name, "gap_seconds": gap, "banners": banners})
     return {"groups": groups}
 
