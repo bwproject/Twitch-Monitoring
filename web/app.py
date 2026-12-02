@@ -922,7 +922,7 @@ def _obs_hud_valid(payload):
                 kind = str(element.get("type", "text")).lower()
                 if kind not in {"text", "image", "icon", "qr"}: raise ValueError("Неизвестный тип элемента")
                 value = str(element.get("value", "")).strip()
-                if len(value) > 10000: raise ValueError("Содержимое элемента слишком большое")
+                if len(value) > (110000 if kind == "image" else 10000): raise ValueError("Содержимое элемента слишком большое")
                 color = str(element.get("color", "#ffffff"))
                 if not re.fullmatch(r"#[0-9a-fA-F]{6}", color): raise ValueError("Цвет элемента должен быть HEX")
                 size = max(12, min(160, int(element.get("size", 32))))
