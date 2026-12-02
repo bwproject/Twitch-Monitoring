@@ -891,44 +891,53 @@ def _obs_hud_get_items(data, target):
 def _obs_hud_valid(payload):
     if not isinstance(payload, dict):
         raise ValueError("Ожидается объект настроек")
-    try:
-        interval = int(payload.get("interval_seconds", 30))
-    except (TypeError, ValueError):
-        raise ValueError("Интервал должен быть числом секунд")
-    if interval < 5 or interval > 300:
-        raise ValueError("Интервал смены баннеров: от 5 до 300 секунд")
-    raw_items = payload.get("items")
-    if not isinstance(raw_items, list) or len(raw_items) > 50:
-        raise ValueError("Добавьте от 0 до 50 элементов баннера")
-    items = []
-    for item in raw_items:
-        if not isinstance(item, dict):
-            raise ValueError("Некорректный элемент баннера")
-        kind = str(item.get("type", "banner")).strip().lower()
-        if kind not in {"banner", "spacer"}:
-            raise ValueError("Неизвестный тип элемента баннера")
-        name = str(item.get("name", "")).strip()[:80]
-        if kind == "spacer":
-            items.append({"type": "spacer", "name": name or "Разделитель"})
-            continue
-        image = str(item.get("image", "")).strip()
-        if image and (len(image) > 1000 or not re.match(r"^https?://", image, re.I)):
-            raise ValueError("Ссылка на логотип должна начинаться с http:// или https://")
-        background = str(item.get("background", "#2563eb")).strip()
-        color = str(item.get("color", "#ffffff")).strip()
-        if not re.fullmatch(r"#[0-9a-fA-F]{6}", background):
-            raise ValueError("Цвет фона должен быть в формате HEX")
-        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-            raise ValueError("Цвет текста должен быть в формате HEX")
-        texts = item.get("texts", [])
-        if not isinstance(texts, list):
-            raise ValueError("Тексты баннера должны быть списком")
-        texts = [str(value).strip()[:500] for value in texts[:4] if str(value).strip()]
-        if not name:
-            name = "Новый баннер"
-        items.append({"type": "banner", "name": name, "image": image,
-                      "background": background, "color": color, "texts": texts})
-    return {"interval_seconds": interval, "items": items}
+    raw_groups = payload.get("groups")
+    if not isinstance(raw_groups, list) or len(raw_groups) > 15:
+        raise ValueError("Можно создать не более 15 групп")
+    groups, total = [], 0
+    for group in raw_groups:
+        if not isinstance(group, dict):
+            raise ValueError("Некорректная группа")
+        name = str(group.get("name", "Группа")).strip()[:80] or "Группа"
+        try: gap = int(group.get("gap_seconds", 0))
+        except (TypeError, ValueError): raise ValueError("Пауза группы должна быть числом секунд")
+        if not 0 <= gap <= 3600: raise ValueError("Пауза группы: от 0 до 3600 секунд")
+        raw_banners = group.get("banners", [])
+        if not isinstance(raw_banners, list): raise ValueError("Баннеры группы должны быть списком")
+        banners = []
+        for banner in raw_banners:
+            total += 1
+            if total > 15: raise ValueError("Можно создать не более 15 баннеров суммарно")
+            if not isinstance(banner, dict): raise ValueError("Некорректный баннер")
+            try: duration = int(banner.get("duration_seconds", 5))
+            except (TypeError, ValueError): raise ValueError("Время показа должно быть числом секунд")
+            if not 1 <= duration <= 3600: raise ValueError("Время показа: от 1 до 3600 секунд")
+            bg = str(banner.get("background", "#2563eb")).strip()
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", bg): raise ValueError("Цвет фона должен быть HEX")
+            elements = banner.get("elements", [])
+            if not isinstance(elements, list) or len(elements) > 20: raise ValueError("До 20 элементов в одном баннере")
+            clean = []
+            for element in elements:
+                if not isinstance(element, dict): raise ValueError("Некорректный элемент")
+                kind = str(element.get("type", "text")).lower()
+                if kind not in {"text", "image", "icon", "qr"}: raise ValueError("Неизвестный тип элемента")
+                value = str(element.get("value", "")).strip()
+                if len(value) > 10000: raise ValueError("Содержимое элемента слишком большое")
+                color = str(element.get("color", "#ffffff"))
+                if not re.fullmatch(r"#[0-9a-fA-F]{6}", color): raise ValueError("Цвет элемента должен быть HEX")
+                size = max(12, min(160, int(element.get("size", 32))))
+                if kind == "text": value = value[:1000]
+                elif kind == "image" and value and not re.match(r"^https?://", value, re.I):
+                    raise ValueError("Изображение должно иметь публичный http(s) URL")
+                elif kind == "icon" and value and not re.fullmatch(r"(?:fa-solid|fa-regular|fa-brands|fas|far|fab) fa-[a-z0-9-]{1,60}", value):
+                    raise ValueError("Пример класса иконки: fa-brands fa-vk")
+                elif kind == "qr" and value and not re.match(r"^(https?://|tg://)", value, re.I):
+                    raise ValueError("QR-код должен содержать http(s) или tg:// ссылку")
+                clean.append({"type": kind, "value": value, "color": color, "size": size})
+            banners.append({"name": str(banner.get("name", "Баннер"))[:80],
+                            "duration_seconds": duration, "background": bg, "elements": clean})
+        groups.append({"name": name, "gap_seconds": gap, "banners": banners})
+    return {"groups": groups}
 
 @router.get("/obs-hud", include_in_schema=False)
 @router.get("/obs-hud/", include_in_schema=False)
@@ -964,51 +973,34 @@ async def obs_hud_overview(request: Request):
 @router.get("/admin/api/obs-hud/banner")
 async def obs_hud_get_banner(request: Request, owner: str | None = None):
     actor = require_user(request)
-    if not actor:
-        return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    if not actor: return JSONResponse({"error": "Требуется вход"}, status_code=401)
     target, error = _obs_hud_target(actor, owner)
-    if error:
-        return error
+    if error: return error
     data = _read_obs_hud()
     kind, key = target
-    if kind == "global":
-        saved_settings = data.get("global_settings", {})
-    else:
-        all_settings = data.get("user_settings", {})
-        saved_settings = all_settings.get(key, {}) if isinstance(all_settings, dict) else {}
-    return {"scope": kind, "owner": key,
-            "interval_seconds": int(saved_settings.get("interval_seconds", 30)) if isinstance(saved_settings, dict) else 30,
-            "items": _obs_hud_get_items(data, target)}
+    settings = data.get("global_settings", {}) if kind == "global" else data.get("user_settings", {}).get(key, {})
+    return {"scope": kind, "owner": key, "groups": settings.get("groups", []) if isinstance(settings, dict) else []}
 
 @router.put("/admin/api/obs-hud/banner")
 async def obs_hud_put_banner(request: Request, owner: str | None = None):
     actor = require_user(request)
-    if not actor:
-        return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    if not actor: return JSONResponse({"error": "Требуется вход"}, status_code=401)
     target, error = _obs_hud_target(actor, owner)
-    if error:
-        return error
+    if error: return error
     try:
-        payload = await request.json()
-        settings = _obs_hud_valid(payload)
+        settings = _obs_hud_valid(await request.json())
         data = _read_obs_hud()
         kind, key = target
         if kind == "global":
-            data["global"] = settings["items"]
-            data["global_settings"] = {"interval_seconds": settings["interval_seconds"]}
+            data["global_settings"] = settings
         else:
-            users = data.get("users")
-            if not isinstance(users, dict):
-                users = {}
-            users[key] = settings["items"]
-            data["users"] = users
-            intervals = data.get("user_settings")
-            if not isinstance(intervals, dict):
-                intervals = {}
-            intervals[key] = {"interval_seconds": settings["interval_seconds"]}
-            data["user_settings"] = intervals
+            user_settings = data.get("user_settings", {})
+            if not isinstance(user_settings, dict): user_settings = {}
+            user_settings[key] = settings
+            data["user_settings"] = user_settings
         save_json(OBS_HUD_FILE, data)
-        return {"ok": True, "scope": kind, "owner": key, "count": len(settings["items"])}
+        return {"ok": True, "scope": kind, "owner": key,
+                "count": sum(len(group["banners"]) for group in settings["groups"])}
     except (ValueError, TypeError) as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
@@ -1019,21 +1011,15 @@ async def obs_hud_banner_view_page():
 
 @router.get("/obs-hud/banner/config", include_in_schema=False)
 async def obs_hud_banner_public_config(owner: str):
-    """Public, read-only payload for an OBS Browser Source overlay."""
     data = _read_obs_hud()
     if owner == "global":
-        target = ("global", "global")
-        saved_settings = data.get("global_settings", {})
+        settings = data.get("global_settings", {})
+        key = "global"
     else:
         account = next((item for item in load_users()
                         if str(item.get("username", "")).lower() == owner.lower()
                         and item.get("role") != "admin"), None)
-        if account is None:
-            return JSONResponse({"error": "Профиль не найден"}, status_code=404)
+        if account is None: return JSONResponse({"error": "Профиль не найден"}, status_code=404)
         key = account["username"]
-        target = ("user", key)
-        all_settings = data.get("user_settings", {})
-        saved_settings = all_settings.get(key, {}) if isinstance(all_settings, dict) else {}
-    interval = saved_settings.get("interval_seconds", 30) if isinstance(saved_settings, dict) else 30
-    return {"owner": target[1], "interval_seconds": interval,
-            "items": _obs_hud_get_items(data, target)}
+        settings = data.get("user_settings", {}).get(key, {})
+    return {"owner": key, "groups": settings.get("groups", []) if isinstance(settings, dict) else {}}
