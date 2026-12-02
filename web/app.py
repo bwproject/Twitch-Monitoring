@@ -916,6 +916,13 @@ def _obs_hud_valid(payload):
             try: border_radius = int(banner.get("border_radius", 0))
             except (TypeError, ValueError): raise ValueError("Скругление углов должно быть числом")
             border_radius = max(0, min(100, border_radius))
+            try:
+                width = int(banner.get("width", 600))
+                height = int(banner.get("height", 150))
+            except (TypeError, ValueError):
+                raise ValueError("Ширина и высота баннера должны быть числами")
+            width = max(100, min(1920, width))
+            height = max(80, min(1080, height))
             elements = banner.get("elements", [])
             if not isinstance(elements, list) or len(elements) > 20: raise ValueError("До 20 элементов в одном баннере")
             clean = []
@@ -956,7 +963,8 @@ def _obs_hud_valid(payload):
                 clean.append(item)
             banners.append({"name": str(banner.get("name", "Баннер"))[:80],
                             "duration_seconds": duration, "background": bg,
-                            "border_radius": border_radius, "elements": clean})
+                            "border_radius": border_radius, "width": width,
+                            "height": height, "elements": clean})
         groups.append({"name": name, "gap_seconds": gap, "banners": banners})
     return {"groups": groups}
 
