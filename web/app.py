@@ -925,7 +925,7 @@ def _obs_hud_valid(payload):
                 if len(value) > (110000 if kind == "image" else 10000): raise ValueError("Содержимое элемента слишком большое")
                 color = str(element.get("color", "#ffffff"))
                 if not re.fullmatch(r"#[0-9a-fA-F]{6}", color): raise ValueError("Цвет элемента должен быть HEX")
-                size = max(12, min(160, int(element.get("size", 32))))
+                size = max(1, min(40, int(element.get("size", 4)))) if kind == "divider" else max(12, min(160, int(element.get("size", 32))))
                 if kind == "text": value = value[:1000]
                 elif kind == "image" and value:
                     if value.startswith("data:image/svg+xml;base64,"):
