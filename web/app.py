@@ -894,7 +894,7 @@ def _obs_hud_valid(payload):
     raw_groups = payload.get("groups")
     if not isinstance(raw_groups, list) or len(raw_groups) > 15:
         raise ValueError("Можно создать не более 15 групп")
-    groups, total = [], 0
+    groups = []
     for group in raw_groups:
         if not isinstance(group, dict):
             raise ValueError("Некорректная группа")
@@ -903,11 +903,10 @@ def _obs_hud_valid(payload):
         except (TypeError, ValueError): raise ValueError("Пауза группы должна быть числом секунд")
         if not 0 <= gap <= 3600: raise ValueError("Пауза группы: от 0 до 3600 секунд")
         raw_banners = group.get("banners", [])
-        if not isinstance(raw_banners, list): raise ValueError("Баннеры группы должны быть списком")
+        if not isinstance(raw_banners, list) or len(raw_banners) > 15:
+            raise ValueError("В каждой группе можно создать не более 15 баннеров")
         banners = []
         for banner in raw_banners:
-            total += 1
-            if total > 15: raise ValueError("Можно создать не более 15 баннеров суммарно")
             if not isinstance(banner, dict): raise ValueError("Некорректный баннер")
             try: duration = int(banner.get("duration_seconds", 5))
             except (TypeError, ValueError): raise ValueError("Время показа должно быть числом секунд")
